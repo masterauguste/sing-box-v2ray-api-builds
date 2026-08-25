@@ -1,0 +1,176 @@
+diff --git a/vendor/github.com/anytls/sing-anytls/service.go b/vendor/github.com/anytls/sing-anytls/service.go
+index c58f365..195d200 100644
+--- a/vendor/github.com/anytls/sing-anytls/service.go
++++ b/vendor/github.com/anytls/sing-anytls/service.go
+@@ -7,6 +7,7 @@ import (
+ 	"errors"
+ 	"net"
+ 	"os"
++	"sync"
+ 
+ 	"github.com/anytls/sing-anytls/padding"
+ 	"github.com/anytls/sing-anytls/session"
+@@ -21,13 +22,20 @@ import (
+ )
+ 
+ type Service struct {
++	userAccess      sync.Mutex
+ 	users           map[[32]byte]string
++	sessions        map[*session.Session]sessionAuth
+ 	padding         atomic.TypedValue[*padding.PaddingFactory]
+ 	handler         N.TCPConnectionHandlerEx
+ 	fallbackHandler N.TCPConnectionHandlerEx
+ 	logger          logger.ContextLogger
+ }
+ 
++type sessionAuth struct {
++	passwordHash [32]byte
++	user         string
++}
++
+ type ServiceConfig struct {
+ 	PaddingScheme   []byte
+ 	Users           []User
+@@ -47,6 +55,7 @@ func NewService(config ServiceConfig) (*Service, error) {
+ 		fallbackHandler: config.FallbackHandler,
+ 		logger:          config.Logger,
+ 		users:           make(map[[32]byte]string),
++		sessions:        make(map[*session.Session]sessionAuth),
+ 	}
+ 
+ 	if service.handler == nil || service.logger == nil {
+@@ -69,7 +78,20 @@ func (s *Service) UpdateUsers(users []User) {
+ 	for _, user := range users {
+ 		u[sha256.Sum256([]byte(user.Password))] = user.Name
+ 	}
++	s.userAccess.Lock()
+ 	s.users = u
++	var revokedSessions []*session.Session
++	for activeSession, authentication := range s.sessions {
++		user, loaded := u[authentication.passwordHash]
++		if !loaded || user != authentication.user {
++			delete(s.sessions, activeSession)
++			revokedSessions = append(revokedSessions, activeSession)
++		}
++	}
++	s.userAccess.Unlock()
++	for _, activeSession := range revokedSessions {
++		_ = activeSession.Close()
++	}
+ }
+ 
+ // NewConnection `conn` should be plaintext
+@@ -90,12 +112,14 @@ func (s *Service) NewConnection(ctx context.Context, conn net.Conn, source M.Soc
+ 	}
+ 	var passwordSha256 [32]byte
+ 	copy(passwordSha256[:], by)
+-	if user, ok := s.users[passwordSha256]; ok {
+-		ctx = auth.ContextWithUser(ctx, user)
+-	} else {
++	s.userAccess.Lock()
++	user, loaded := s.users[passwordSha256]
++	s.userAccess.Unlock()
++	if !loaded {
+ 		b.Resize(0, n)
+ 		return s.fallback(ctx, conn, source, E.New("unknown user password"), onClose)
+ 	}
++	ctx = auth.ContextWithUser(ctx, user)
+ 	by, err = b.ReadBytes(2)
+ 	if err != nil {
+ 		b.Resize(0, n)
+@@ -119,8 +143,21 @@ func (s *Service) NewConnection(ctx context.Context, conn net.Conn, source M.Soc
+ 
+ 		s.handler.NewConnectionEx(ctx, stream, source, destination, onClose)
+ 	}, &s.padding, s.logger)
++	s.userAccess.Lock()
++	currentUser, stillAllowed := s.users[passwordSha256]
++	if stillAllowed && currentUser == user {
++		s.sessions[session] = sessionAuth{passwordHash: passwordSha256, user: user}
++	}
++	s.userAccess.Unlock()
++	if !stillAllowed || currentUser != user {
++		_ = session.Close()
++		return E.New("user password was revoked")
++	}
+ 	session.Run()
+-	session.Close()
++	s.userAccess.Lock()
++	delete(s.sessions, session)
++	s.userAccess.Unlock()
++	_ = session.Close()
+ 	return nil
+ }
+ 
+diff --git a/vendor/github.com/sagernet/sing-quic/hysteria2/service.go b/vendor/github.com/sagernet/sing-quic/hysteria2/service.go
+index e65de59..e7d4ab2 100644
+--- a/vendor/github.com/sagernet/sing-quic/hysteria2/service.go
++++ b/vendor/github.com/sagernet/sing-quic/hysteria2/service.go
+@@ -70,7 +70,9 @@ type Service[U comparable] struct {
+ 	geckoMaxPacketSize    int
+ 	tlsConfig             aTLS.ServerConfig
+ 	quicConfig            *quic.Config
++	userAccess            sync.Mutex
+ 	userMap               map[string]U
++	sessions              map[*serverSession[U]]string
+ 	udpDisabled           bool
+ 	udpTimeout            time.Duration
+ 	handler               ServerHandler
+@@ -141,6 +143,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
+ 		tlsConfig:             options.TLSConfig,
+ 		quicConfig:            quicConfig,
+ 		userMap:               make(map[string]U),
++		sessions:              make(map[*serverSession[U]]string),
+ 		udpDisabled:           options.UDPDisabled,
+ 		udpTimeout:            options.UDPTimeout,
+ 		handler:               options.Handler,
+@@ -155,7 +158,20 @@ func (s *Service[U]) UpdateUsers(userList []U, passwordList []string) {
+ 	for i, user := range userList {
+ 		userMap[passwordList[i]] = user
+ 	}
++	s.userAccess.Lock()
+ 	s.userMap = userMap
++	var revokedSessions []*serverSession[U]
++	for activeSession, password := range s.sessions {
++		user, loaded := userMap[password]
++		if !loaded || user != activeSession.authUser {
++			delete(s.sessions, activeSession)
++			revokedSessions = append(revokedSessions, activeSession)
++		}
++	}
++	s.userAccess.Unlock()
++	for _, activeSession := range revokedSessions {
++		activeSession.closeWithError(E.New("user password was revoked"))
++	}
+ }
+ 
+ func (s *Service[U]) Start(conn net.PacketConn) error {
+@@ -249,6 +265,11 @@ func (s *Service[U]) handleConnection(connection *quic.Conn) {
+ 		connDone:   make(chan struct{}),
+ 		udpConnMap: make(map[uint32]*udpPacketConn),
+ 	}
++	defer func() {
++		s.userAccess.Lock()
++		delete(s.sessions, session)
++		s.userAccess.Unlock()
++	}()
+ 	httpServer := http3.Server{
+ 		Handler:          session,
+ 		StreamDispatcher: session.dispatchStream,
+@@ -282,13 +303,17 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 			return
+ 		}
+ 		request := protocol.AuthRequestFromHeader(r.Header)
++		s.userAccess.Lock()
+ 		user, loaded := s.userMap[request.Auth]
+ 		if !loaded {
++			s.userAccess.Unlock()
+ 			s.masqueradeHandler.ServeHTTP(w, r)
+ 			return
+ 		}
+ 		s.authUser = user
+ 		s.authenticated = true
++		s.sessions[s] = request.Auth
++		s.userAccess.Unlock()
+ 		var rxAuto bool
+ 		if s.receiveBPS > 0 && s.ignoreClientBandwidth && request.Rx == 0 {
+ 			s.logger.Debug("process connection from ", r.RemoteAddr, ": BBR disabled by server")

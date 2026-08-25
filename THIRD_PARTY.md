@@ -6,12 +6,22 @@
 - Copyright: Copyright © 2022 nekohasekai
 - License: GNU General Public License, version 3 or later, plus the naming
   condition reproduced in `LICENSE.sing-box`
-- Use here: built without source patches using the upstream pure-Go Linux
-  release tags plus `with_v2ray_api`
+- Use here: built from upstream pure-Go Linux release tags with
+  `with_v2ray_api` and the checked-in Theatropolis managed-user patch set
 
-Every release includes `sing-box-VERSION-source.tar.gz`, produced directly by
-`git archive` from the upstream tag used for that build. The precise upstream
-commit is also recorded in `build-manifest.json`.
+Every release includes `sing-box-VERSION-source.tar.gz`, containing the exact
+upstream tree with the sing-box portion of the patch applied and the complete
+patch set included for audit and dependency reconstruction. The precise
+upstream commit and patch hashes are recorded in `build-manifest.json`.
+
+## sing-anytls and sing-quic
+
+- Upstreams: <https://github.com/anytls/sing-anytls> and
+  <https://github.com/SagerNet/sing-quic>
+- Use here: exact module versions selected by the sing-box upstream tag, with
+  narrowly scoped concurrency and authenticated-session revocation changes
+- Provenance: the dependency patch and its SHA-256 digest are included in every
+  corresponding source archive and build manifest
 
 ## cronet-go / Chromium
 

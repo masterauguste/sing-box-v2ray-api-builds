@@ -16,6 +16,9 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout build definitions
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+
       - name: Select newest eligible upstream release
         id: select
         env:
@@ -61,10 +64,23 @@ jobs:
             echo "No eligible stable or release-candidate sing-box release was found" >&2
             exit 1
           fi
-          echo "tag=$selected" >>"$GITHUB_OUTPUT"
-          if gh_api_retry "repos/$GITHUB_REPOSITORY/releases/tags/$selected" >/dev/null; then
+          patchset_version="$(tr -d '\r\n' <patches/VERSION)"
+          if [[ ! "$patchset_version" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid patch-set version" >&2
+            exit 1
+          fi
+          upstream_version="${selected#v}"
+          if [[ "$upstream_version" == *-rc.* ]]; then
+            release_version="${upstream_version}.theatropolis.${patchset_version}"
+          else
+            release_version="${upstream_version}-theatropolis.${patchset_version}"
+          fi
+          release_tag="v${release_version}"
+          echo "upstream_tag=$selected" >>"$GITHUB_OUTPUT"
+          echo "release_tag=$release_tag" >>"$GITHUB_OUTPUT"
+          if gh_api_retry "repos/$GITHUB_REPOSITORY/releases/tags/$release_tag" >/dev/null; then
             echo "build=false" >>"$GITHUB_OUTPUT"
-            echo "$selected is already published"
+            echo "$release_tag for upstream $selected is already published"
           else
             status=$?
             if (( status != 44 )); then
@@ -73,16 +89,12 @@ jobs:
             echo "build=true" >>"$GITHUB_OUTPUT"
           fi
 
-      - name: Checkout build definitions
-        if: steps.select.outputs.build == 'true'
-        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
-
       - name: Checkout exact upstream tag
         if: steps.select.outputs.build == 'true'
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
         with:
           repository: SagerNet/sing-box
-          ref: ${{ steps.select.outputs.tag }}
+          ref: ${{ steps.select.outputs.upstream_tag }}
           fetch-depth: 1
           path: upstream
 
@@ -93,12 +105,23 @@ jobs:
           go-version: 1.26.6
           cache-dependency-path: upstream/go.sum
 
+      - name: Apply managed-user patch set
+        if: steps.select.outputs.build == 'true'
+        shell: bash
+        run: scripts/apply-patches.sh upstream patches
+
+      - name: Test managed AnyTLS and Hysteria2 users
+        if: steps.select.outputs.build == 'true'
+        shell: bash
+        run: scripts/test-managed-users.sh upstream
+
       - name: Build and verify release artifacts
         if: steps.select.outputs.build == 'true'
         env:
-          TAG: ${{ steps.select.outputs.tag }}
+          UPSTREAM_TAG: ${{ steps.select.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ steps.select.outputs.release_tag }}
         shell: bash
-        run: scripts/build-release.sh "$TAG" upstream dist
+        run: scripts/build-release.sh "$UPSTREAM_TAG" "$RELEASE_TAG" upstream dist
 
       - name: Sign checksum manifest
         if: steps.select.outputs.build == 'true'
@@ -132,25 +155,26 @@ jobs:
         if: steps.select.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.select.outputs.tag }}
+          UPSTREAM_TAG: ${{ steps.select.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ steps.select.outputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG exists without a published release; refusing to reuse it" >&2
+          if git ls-remote --exit-code origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_TAG exists without a published release; refusing to reuse it" >&2
             exit 1
           fi
-          git tag -a "$TAG" -m "Build recipe for upstream sing-box $TAG"
-          git push origin "refs/tags/$TAG"
+          git tag -a "$RELEASE_TAG" -m "Patched build recipe for upstream sing-box $UPSTREAM_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
 
           prerelease=()
-          if [[ "$TAG" == *-rc.* ]]; then
+          if [[ "$UPSTREAM_TAG" == *-rc.* ]]; then
             prerelease=(--prerelease --latest=false)
           fi
-          version="${TAG#v}"
-          gh release create "$TAG" \
+          version="${RELEASE_TAG#v}"
+          gh release create "$RELEASE_TAG" \
             "dist/sing-box-${version}-linux-amd64.tar.gz" \
             "dist/sing-box-${version}-linux-arm64.tar.gz" \
             "dist/sing-box-${version}-source.tar.gz" \
@@ -158,6 +182,6 @@ jobs:
             dist/checksums.txt \
             dist/checksums.txt.sig \
             --verify-tag \
-            --title "sing-box $TAG with V2Ray API" \
-            --notes "Unmodified SagerNet/sing-box $TAG source built as the upstream pure-Go Linux variant plus with_v2ray_api. Verify checksums.txt.sig before installation." \
+            --title "sing-box $UPSTREAM_TAG for Theatropolis" \
+            --notes "SagerNet/sing-box $UPSTREAM_TAG published as $RELEASE_TAG with V2Ray API and the audited Theatropolis managed-user patch set for live SS2022, AnyTLS, and Hysteria2 user updates. The corresponding patched source, patch provenance, build manifest, and signed checksums are attached." \
             "${prerelease[@]}"

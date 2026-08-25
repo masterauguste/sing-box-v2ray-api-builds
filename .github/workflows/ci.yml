@@ -1,0 +1,61 @@
+name: validate managed-user patch
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: managed-user-patch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout build definitions
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+
+      - name: Read patch base
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(tr -d '\r\n' <patches/UPSTREAM_BASE)"
+          if [[ ! "$base" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Invalid patch base" >&2
+            exit 1
+          fi
+          echo "tag=$base" >>"$GITHUB_OUTPUT"
+
+      - name: Checkout exact upstream patch base
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+        with:
+          repository: SagerNet/sing-box
+          ref: ${{ steps.base.outputs.tag }}
+          fetch-depth: 1
+          path: upstream
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: 1.26.6
+          cache-dependency-path: upstream/go.sum
+
+      - name: Validate shell scripts
+        shell: bash
+        run: |
+          bash -n scripts/*.sh
+          shellcheck scripts/*.sh
+
+      - name: Apply managed-user patch set
+        shell: bash
+        run: scripts/apply-patches.sh upstream patches
+
+      - name: Test managed users
+        shell: bash
+        run: scripts/test-managed-users.sh upstream

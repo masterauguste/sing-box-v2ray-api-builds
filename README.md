@@ -1,19 +1,28 @@
 # sing-box builds with V2Ray API
 
 This repository publishes reproducible Linux `amd64` and `arm64` builds of
-[SagerNet/sing-box](https://github.com/SagerNet/sing-box) with one additional
-official build tag: `with_v2ray_api`.
+[SagerNet/sing-box](https://github.com/SagerNet/sing-box) with V2Ray API support
+and a small, auditable managed-user patch set for Theatropolis.
 
-The source is not forked or patched. Every release is built from an exact
-upstream release tag using the upstream default Linux build tags, the upstream
-`with_purego` Linux release variant, and `with_v2ray_api`. A machine-readable
-build manifest, corresponding source archive, SHA-256 checksum manifest, and
-RSA-PSS signature are published beside the binaries.
+Every release starts from an exact upstream release tag, vendors that tag's
+exact dependencies, and applies the checked-in patches without fuzz or
+three-way merging. The resulting build supports live SS2022, AnyTLS, and
+Hysteria2 user updates through sing-box's SSM-style API, including per-user
+traffic counters and termination of sessions whose credential is revoked. A
+machine-readable build manifest, corresponding patched source archive, SHA-256
+checksum manifest, and RSA-PSS signature are published beside the binaries.
 
 Only upstream release candidates (`-rc.N`) and stable releases at version 1.14
 or newer are eligible. Alpha, beta, nightly, branch, and untagged builds are
 never published. A scheduled GitHub Actions workflow checks upstream and builds
-the newest eligible release if it has not already been published here.
+the newest eligible release if its current patch-set revision has not already
+been published here. Patch application and managed-user tests fail closed: an
+incompatible upstream release is never published without the patch.
+
+Patched versions are intentionally distinct from official versions. For
+example, upstream `v1.14.0-rc.2` with patch set 1 is published as
+`v1.14.0-rc.2.theatropolis.1`; upstream stable `v1.14.0` is published as
+`v1.14.0-theatropolis.1`.
 
 ## Verification
 
@@ -47,15 +56,26 @@ sing-box-VERSION-linux-ARCH/
 ```
 
 `libcronet.so` is taken from the exact `sagernet/cronet-go` commit pinned by the
-selected sing-box source tree. The corresponding commits, Go version, build
-tags, and artifact digests are recorded in `build-manifest.json`.
+selected sing-box source tree. The corresponding commits, patch-set version and
+hashes, capabilities, Go version, build tags, and artifact digests are recorded
+in `build-manifest.json`. Binary metadata includes
+`with_theatropolis_managed_users` so consumers can reject an unpatched binary.
+
+## Managed-user API
+
+The existing SSM endpoints remain available. Managed AnyTLS and Hysteria2
+inbounds may be listed in the SSM API service's `servers` map and use the same
+user and traffic endpoints. Patch set 1 additionally provides
+`PUT /server/v1/users` to replace an inbound's complete desired user set. The
+API has no built-in authorization and must be bound to a loopback address or
+otherwise isolated from untrusted processes.
 
 ## Licensing and attribution
 
 sing-box is Copyright © 2022 nekohasekai and is distributed under the GNU
 General Public License, version 3 or later, with the additional upstream naming
 condition contained in [`LICENSE.sing-box`](LICENSE.sing-box). Each release
-includes the exact upstream license and corresponding source archive. The build
+includes the exact upstream license and corresponding patched source archive. The build
 automation and repository documentation are separately available under the MIT
 license in [`LICENSE`](LICENSE). Third-party provenance is documented in
 [`THIRD_PARTY.md`](THIRD_PARTY.md).
