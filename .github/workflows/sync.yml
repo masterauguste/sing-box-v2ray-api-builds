@@ -23,7 +23,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          releases="$(gh api --method GET repos/SagerNet/sing-box/releases -f per_page=100)"
+
+          gh_api_retry() {
+            local attempt output status
+            for attempt in 1 2 3 4 5; do
+              if output="$(gh api "$@" 2>&1)"; then
+                printf '%s' "$output"
+                return 0
+              else
+                status=$?
+              fi
+              if grep -q '(HTTP 404)' <<<"$output"; then
+                printf '%s\n' "$output" >&2
+                return 44
+              fi
+              if (( attempt == 5 )); then
+                printf '%s\n' "$output" >&2
+                return "$status"
+              fi
+              sleep $((attempt * 2))
+            done
+          }
+
+          releases="$(gh_api_retry --method GET repos/SagerNet/sing-box/releases -f per_page=100)"
           selected=""
           while IFS= read -r candidate; do
             if [[ ! "$candidate" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.[0-9]+)?$ ]]; then
@@ -40,10 +62,14 @@ jobs:
             exit 1
           fi
           echo "tag=$selected" >>"$GITHUB_OUTPUT"
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$selected" >/dev/null 2>&1; then
+          if gh_api_retry "repos/$GITHUB_REPOSITORY/releases/tags/$selected" >/dev/null; then
             echo "build=false" >>"$GITHUB_OUTPUT"
             echo "$selected is already published"
           else
+            status=$?
+            if (( status != 44 )); then
+              exit "$status"
+            fi
             echo "build=true" >>"$GITHUB_OUTPUT"
           fi
 
