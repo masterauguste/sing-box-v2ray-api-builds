@@ -1,0 +1,137 @@
+name: sync eligible sing-box release
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sing-box-release-sync
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Select newest eligible upstream release
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          releases="$(gh api --method GET repos/SagerNet/sing-box/releases -f per_page=100)"
+          selected=""
+          while IFS= read -r candidate; do
+            if [[ ! "$candidate" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.[0-9]+)?$ ]]; then
+              continue
+            fi
+            if (( BASH_REMATCH[1] < 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 14) )); then
+              continue
+            fi
+            selected="$candidate"
+            break
+          done < <(jq -r '.[] | select(.draft == false) | .tag_name' <<<"$releases")
+          if [[ -z "$selected" ]]; then
+            echo "No eligible stable or release-candidate sing-box release was found" >&2
+            exit 1
+          fi
+          echo "tag=$selected" >>"$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$selected" >/dev/null 2>&1; then
+            echo "build=false" >>"$GITHUB_OUTPUT"
+            echo "$selected is already published"
+          else
+            echo "build=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout build definitions
+        if: steps.select.outputs.build == 'true'
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+
+      - name: Checkout exact upstream tag
+        if: steps.select.outputs.build == 'true'
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+        with:
+          repository: SagerNet/sing-box
+          ref: ${{ steps.select.outputs.tag }}
+          fetch-depth: 1
+          path: upstream
+
+      - name: Set up Go
+        if: steps.select.outputs.build == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: 1.26.6
+          cache-dependency-path: upstream/go.sum
+
+      - name: Build and verify release artifacts
+        if: steps.select.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.select.outputs.tag }}
+        shell: bash
+        run: scripts/build-release.sh "$TAG" upstream dist
+
+      - name: Sign checksum manifest
+        if: steps.select.outputs.build == 'true'
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo "RELEASE_SIGNING_PRIVATE_KEY is required" >&2
+            exit 1
+          fi
+          umask 077
+          signing_key="$(mktemp)"
+          trap 'rm -f "$signing_key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_PRIVATE_KEY" >"$signing_key"
+          openssl dgst -sha256 \
+            -sign "$signing_key" \
+            -sigopt rsa_padding_mode:pss \
+            -sigopt rsa_pss_saltlen:32 \
+            -out dist/checksums.txt.sig \
+            dist/checksums.txt
+          openssl dgst -sha256 \
+            -verify sing-box-release-signing-public.pem \
+            -signature dist/checksums.txt.sig \
+            -sigopt rsa_padding_mode:pss \
+            -sigopt rsa_pss_saltlen:32 \
+            dist/checksums.txt
+
+      - name: Publish immutable-ready GitHub release
+        if: steps.select.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.select.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG exists without a published release; refusing to reuse it" >&2
+            exit 1
+          fi
+          git tag -a "$TAG" -m "Build recipe for upstream sing-box $TAG"
+          git push origin "refs/tags/$TAG"
+
+          prerelease=()
+          if [[ "$TAG" == *-rc.* ]]; then
+            prerelease=(--prerelease --latest=false)
+          fi
+          version="${TAG#v}"
+          gh release create "$TAG" \
+            "dist/sing-box-${version}-linux-amd64.tar.gz" \
+            "dist/sing-box-${version}-linux-arm64.tar.gz" \
+            "dist/sing-box-${version}-source.tar.gz" \
+            dist/build-manifest.json \
+            dist/checksums.txt \
+            dist/checksums.txt.sig \
+            --verify-tag \
+            --title "sing-box $TAG with V2Ray API" \
+            --notes "Unmodified SagerNet/sing-box $TAG source built as the upstream pure-Go Linux variant plus with_v2ray_api. Verify checksums.txt.sig before installation." \
+            "${prerelease[@]}"
