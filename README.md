@@ -8,7 +8,8 @@ Every release starts from an exact upstream release tag, vendors that tag's
 exact dependencies, and applies the checked-in patches without fuzz or
 three-way merging. The resulting build supports live SS2022, AnyTLS, and
 Hysteria2 user updates through sing-box's SSM-style API, including per-user
-traffic counters and termination of sessions whose credential is revoked. A
+traffic counters, atomic read-and-clear sampling, and termination of sessions
+whose credential is revoked. A
 machine-readable build manifest, corresponding patched source archive, SHA-256
 checksum manifest, and RSA-PSS signature are published beside the binaries.
 
@@ -20,9 +21,9 @@ been published here. Patch application and managed-user tests fail closed: an
 incompatible upstream release is never published without the patch.
 
 Patched versions are intentionally distinct from official versions. For
-example, upstream `v1.14.0-rc.2` with patch set 1 is published as
-`v1.14.0-rc.2.theatropolis.1`; upstream stable `v1.14.0` is published as
-`v1.14.0-theatropolis.1`.
+example, upstream `v1.14.0-rc.2` with patch set 2 is published as
+`v1.14.0-rc.2.theatropolis.2`; upstream stable `v1.14.0` is published as
+`v1.14.0-theatropolis.2`.
 
 ## Verification
 
@@ -65,10 +66,13 @@ in `build-manifest.json`. Binary metadata includes
 
 The existing SSM endpoints remain available. Managed AnyTLS and Hysteria2
 inbounds may be listed in the SSM API service's `servers` map and use the same
-user and traffic endpoints. Patch set 1 additionally provides
+user and traffic endpoints. Patch set 2 additionally provides
 `PUT /server/v1/users` to replace an inbound's complete desired user set. The
-API has no built-in authorization and must be bound to a loopback address or
-otherwise isolated from untrusted processes.
+release test sends real traffic through AnyTLS and Hysteria2, verifies that
+`GET /server/v1/stats?clear=true` returns nonzero per-user counters, and then
+verifies that a second read returns zero. Successful manifests advertise this
+contract as `traffic-reset-v1`. The API has no built-in authorization and must
+be bound to a loopback address or otherwise isolated from untrusted processes.
 
 ## Licensing and attribution
 

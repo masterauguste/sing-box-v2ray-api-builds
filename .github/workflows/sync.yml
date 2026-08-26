@@ -110,7 +110,7 @@ jobs:
         shell: bash
         run: scripts/apply-patches.sh upstream patches
 
-      - name: Test managed AnyTLS and Hysteria2 users
+      - name: Test managed users, traffic reset, and session revocation
         if: steps.select.outputs.build == 'true'
         shell: bash
         run: scripts/test-managed-users.sh upstream

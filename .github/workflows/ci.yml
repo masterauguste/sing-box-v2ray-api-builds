@@ -56,6 +56,6 @@ jobs:
         shell: bash
         run: scripts/apply-patches.sh upstream patches
 
-      - name: Test managed users
+      - name: Test managed users, traffic reset, and session revocation
         shell: bash
         run: scripts/test-managed-users.sh upstream

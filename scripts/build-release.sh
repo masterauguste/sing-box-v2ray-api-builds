@@ -172,7 +172,7 @@ jq -n \
         {name: "0001-sing-box-managed-user-api.patch", sha256: $sing_box_patch_sha256},
         {name: "0002-managed-user-session-safety.patch", sha256: $dependency_patch_sha256}
       ],
-      capabilities: ["managed-users-v1", "anytls-live-users", "hysteria2-live-users", "session-revocation-v1"]
+      capabilities: ["managed-users-v1", "anytls-live-users", "hysteria2-live-users", "session-revocation-v1", "traffic-reset-v1"]
     },
     cronet: {repository: $cronet_repository, commit: $cronet_commit, sha256: {amd64: $amd64_cronet_sha256, arm64: $arm64_cronet_sha256}},
     build: {go_version: $go_version, tags: ($build_tags | split(",")), cgo_enabled: false, goos: "linux", architectures: ["amd64", "arm64"]},

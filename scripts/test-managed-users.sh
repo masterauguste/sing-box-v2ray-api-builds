@@ -93,6 +93,30 @@ for _ in {1..50}; do
   sleep 0.1
 done
 
+assert_traffic_reset() {
+  local endpoint="$1"
+  local username="$2"
+  local first second
+  first="$(curl --fail --silent --show-error \
+    "http://127.0.0.1:29090/${endpoint}/server/v1/stats?clear=true")"
+  jq -e --arg username "$username" '
+    [.users[] | select(.username == $username)] as $matched |
+    ($matched | length) == 1 and
+    (($matched[0].uplinkBytes + $matched[0].downlinkBytes) > 0) and
+    ($matched[0] | has("uPSK") | not)
+  ' <<<"$first" >/dev/null
+
+  second="$(curl --fail --silent --show-error \
+    "http://127.0.0.1:29090/${endpoint}/server/v1/stats?clear=true")"
+  jq -e --arg username "$username" '
+    [.users[] | select(.username == $username)] as $matched |
+    ($matched | length) == 1 and
+    $matched[0].uplinkBytes == 0 and
+    $matched[0].downlinkBytes == 0 and
+    ($matched[0] | has("uPSK") | not)
+  ' <<<"$second" >/dev/null
+}
+
 anytls_users="$(curl --fail --silent http://127.0.0.1:29090/anytls/server/v1/users)"
 jq -e '.users == [{username:"anytls-initial",uPSK:"anytls-initial-password",downlinkBytes:0,uplinkBytes:0,downlinkPackets:0,uplinkPackets:0,tcpSessions:0,udpSessions:0}]' \
   <<<"$anytls_users" >/dev/null
@@ -167,6 +191,7 @@ sleep 0.5
 curl --fail --silent --show-error \
   --socks5-hostname 127.0.0.1:29101 \
   http://127.0.0.1:29180/ >/dev/null
+assert_traffic_reset anytls anytls-added
 curl --fail --silent -X DELETE \
   http://127.0.0.1:29090/anytls/server/v1/users/anytls-added \
   -o /dev/null
@@ -187,6 +212,7 @@ sleep 0.5
 curl --fail --silent --show-error \
   --socks5-hostname 127.0.0.1:29102 \
   http://127.0.0.1:29180/ >/dev/null
+assert_traffic_reset hy2 hy2-replaced
 curl --fail --silent -X DELETE \
   http://127.0.0.1:29090/hy2/server/v1/users/hy2-replaced \
   -o /dev/null

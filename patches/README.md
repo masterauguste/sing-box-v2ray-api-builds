@@ -1,11 +1,12 @@
 # Managed-user patch set
 
-Patch set 1 extends sing-box's existing SSM API service to manage SS2022,
+Patch set 2 extends sing-box's existing SSM API service to manage SS2022,
 AnyTLS, and Hysteria2 users through one local HTTP API. It adds an idempotent
 full-user-set replacement operation, shares the existing per-user traffic
 counters, makes the dependency user maps safe for concurrent replacement, and
 closes authenticated AnyTLS or Hysteria2 sessions when their credential is
-removed or reassigned.
+removed or reassigned. Its release gate also exercises sing-box's native
+atomic traffic read-and-clear behavior through both patched protocols.
 
 The release workflow first runs `go mod vendor` for the exact dependency
 versions selected by the official upstream tag. It then applies both patches
