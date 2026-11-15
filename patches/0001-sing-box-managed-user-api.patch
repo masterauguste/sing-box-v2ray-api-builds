@@ -69,7 +69,7 @@ index 1ef9f37..b2e68cc 100644
  
  If set, when the server is about to stop, traffic and user state will be saved to the specified JSON file
 diff --git a/protocol/anytls/inbound.go b/protocol/anytls/inbound.go
-index f85b8f7..9458469 100644
+index 54c53d1..6c334e1 100644
 --- a/protocol/anytls/inbound.go
 +++ b/protocol/anytls/inbound.go
 @@ -28,6 +28,8 @@ func RegisterInbound(registry *inbound.Registry) {
@@ -98,8 +98,8 @@ index f85b8f7..9458469 100644
  	inbound.listener = listener.New(listener.Options{
  		Context:           ctx,
  		Logger:            logger,
-@@ -96,6 +101,32 @@ func (h *Inbound) Close() error {
- 	return common.Close(h.listener, h.tlsConfig)
+@@ -98,6 +103,32 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 	return nil
  }
  
 +func (h *Inbound) SetTracker(tracker adapter.SSMTracker) {
@@ -131,7 +131,7 @@ index f85b8f7..9458469 100644
  func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
  	if h.tlsConfig != nil {
  		tlsConn, err := tls.ServerHandshake(ctx, conn, h.tlsConfig)
-@@ -130,5 +161,8 @@ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, sou
+@@ -132,5 +163,8 @@ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, sou
  	} else {
  		h.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
  	}
@@ -141,10 +141,10 @@ index f85b8f7..9458469 100644
  	h.router.RouteConnectionEx(ctx, conn, metadata, onClose)
  }
 diff --git a/protocol/hysteria2/inbound.go b/protocol/hysteria2/inbound.go
-index ef9233f..1e4984e 100644
+index 8fd7332..4457d9f 100644
 --- a/protocol/hysteria2/inbound.go
 +++ b/protocol/hysteria2/inbound.go
-@@ -34,14 +34,17 @@ func RegisterInbound(registry *inbound.Registry) {
+@@ -35,14 +35,17 @@ func RegisterInbound(registry *inbound.Registry) {
  	inbound.Register[option.Hysteria2InboundOptions](registry, C.TypeHysteria2, NewInbound)
  }
  
@@ -168,7 +168,7 @@ index ef9233f..1e4984e 100644
  }
  
  func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.Hysteria2InboundOptions) (adapter.Inbound, error) {
-@@ -176,7 +179,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+@@ -180,7 +183,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
  			}
  		}
  	}
@@ -177,7 +177,7 @@ index ef9233f..1e4984e 100644
  		Context:            ctx,
  		Logger:             logger,
  		BrutalDebug:        options.BrutalDebug,
-@@ -206,20 +209,41 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
+@@ -210,20 +213,41 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
  	if err != nil {
  		return nil, err
  	}
@@ -225,7 +225,7 @@ index ef9233f..1e4984e 100644
  func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
  	ctx = log.ContextWithNewID(ctx)
  	var metadata adapter.InboundContext
-@@ -232,13 +256,16 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
+@@ -236,13 +260,16 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, source M.S
  	metadata.Source = source
  	metadata.Destination = destination
  	h.logger.InfoContext(ctx, "inbound connection from ", metadata.Source)
@@ -244,7 +244,7 @@ index ef9233f..1e4984e 100644
  	h.router.RouteConnectionEx(ctx, conn, metadata, onClose)
  }
  
-@@ -254,13 +281,16 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
+@@ -258,13 +285,16 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
  	metadata.Source = source
  	metadata.Destination = destination
  	h.logger.InfoContext(ctx, "inbound packet connection from ", metadata.Source)
@@ -264,7 +264,7 @@ index ef9233f..1e4984e 100644
  }
  
 diff --git a/protocol/shadowsocks/inbound_multi.go b/protocol/shadowsocks/inbound_multi.go
-index 706243e..1452819 100644
+index 8742e41..7e1ebd7 100644
 --- a/protocol/shadowsocks/inbound_multi.go
 +++ b/protocol/shadowsocks/inbound_multi.go
 @@ -3,7 +3,6 @@ package shadowsocks
@@ -272,10 +272,10 @@ index 706243e..1452819 100644
  	"context"
  	"net"
 -	"os"
+ 	"sync"
  	"time"
  
- 	"github.com/sagernet/sing-box/adapter"
-@@ -21,7 +20,6 @@ import (
+@@ -22,7 +21,6 @@ import (
  	"github.com/sagernet/sing/common/auth"
  	"github.com/sagernet/sing/common/buf"
  	E "github.com/sagernet/sing/common/exceptions"
@@ -283,16 +283,16 @@ index 706243e..1452819 100644
  	"github.com/sagernet/sing/common/logger"
  	M "github.com/sagernet/sing/common/metadata"
  	N "github.com/sagernet/sing/common/network"
-@@ -39,7 +37,7 @@ type MultiInbound struct {
- 	router   adapter.ConnectionRouterEx
- 	logger   logger.ContextLogger
- 	listener *listener.Listener
--	service  shadowsocks.MultiService[int]
-+	service  shadowsocks.MultiService[string]
- 	users    []option.ShadowsocksUser
- 	tracker  adapter.SSMTracker
- }
-@@ -62,9 +60,9 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+@@ -40,7 +38,7 @@ type MultiInbound struct {
+ 	router      adapter.ConnectionRouterEx
+ 	logger      logger.ContextLogger
+ 	listener    *listener.Listener
+-	service     shadowsocks.MultiService[int]
++	service     shadowsocks.MultiService[string]
+ 	usersAccess sync.RWMutex
+ 	users       []option.ShadowsocksUser
+ 	tracker     adapter.SSMTracker
+@@ -64,9 +62,9 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
  	} else {
  		udpTimeout = C.UDPTimeout
  	}
@@ -304,7 +304,7 @@ index 706243e..1452819 100644
  			options.Method,
  			options.Password,
  			int64(udpTimeout.Seconds()),
-@@ -72,7 +70,7 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+@@ -74,7 +72,7 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
  			ntp.TimeFuncFromContext(ctx),
  		)
  	} else if common.Contains(shadowaead.List, options.Method) {
@@ -313,7 +313,7 @@ index 706243e..1452819 100644
  			options.Method,
  			int64(udpTimeout.Seconds()),
  			adapter.NewLegacyUpstreamHandler(adapter.InboundContext{}, inbound.newConnection, inbound.newPacketConnection, inbound),
-@@ -84,8 +82,8 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+@@ -86,8 +84,8 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
  		return nil, err
  	}
  	if len(options.Users) > 0 {
@@ -324,11 +324,13 @@ index 706243e..1452819 100644
  		}), common.Map(options.Users, func(user option.ShadowsocksUser) string {
  			return user.Password
  		}))
-@@ -122,16 +120,23 @@ func (h *MultiInbound) SetTracker(tracker adapter.SSMTracker) {
+@@ -125,32 +123,32 @@ func (h *MultiInbound) SetTracker(tracker adapter.SSMTracker) {
  	h.tracker = tracker
  }
  
 +func (h *MultiInbound) ListUsers() (users []string, uPSKs []string) {
++	h.usersAccess.RLock()
++	defer h.usersAccess.RUnlock()
 +	for _, user := range h.users {
 +		users = append(users, user.Name)
 +		uPSKs = append(uPSKs, user.Password)
@@ -337,6 +339,8 @@ index 706243e..1452819 100644
 +}
 +
  func (h *MultiInbound) UpdateUsers(users []string, uPSKs []string) error {
+ 	h.usersAccess.Lock()
+ 	defer h.usersAccess.Unlock()
 -	err := h.service.UpdateUsersWithPasswords(common.MapIndexed(users, func(index int, user string) int {
 -		return index
 -	}), uPSKs)
@@ -353,7 +357,21 @@ index 706243e..1452819 100644
  		}
  	})
  	return nil
-@@ -159,14 +164,11 @@ func (h *MultiInbound) NewPacket(buffer *buf.Buffer, source M.Socksaddr) {
+ }
+ 
+-func (h *MultiInbound) userName(userIndex int) string {
+-	h.usersAccess.RLock()
+-	defer h.usersAccess.RUnlock()
+-	if userIndex >= len(h.users) {
+-		return ""
+-	}
+-	return h.users[userIndex].Name
+-}
+-
+ //nolint:staticcheck
+ func (h *MultiInbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+ 	err := h.service.NewConnection(ctx, conn, adapter.UpstreamMetadata(metadata))
+@@ -173,14 +171,11 @@ func (h *MultiInbound) NewPacket(buffer *buf.Buffer, source M.Socksaddr) {
  }
  
  func (h *MultiInbound) newConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext) error {
@@ -363,7 +381,7 @@ index 706243e..1452819 100644
 -		return os.ErrInvalid
 +		return E.New("missing authenticated user")
  	}
--	user := h.users[userIndex].Name
+-	user := h.userName(userIndex)
 -	if user == "" {
 -		user = F.ToString(userIndex)
 -	} else {
@@ -371,7 +389,7 @@ index 706243e..1452819 100644
  		metadata.User = user
  	}
  	h.logger.InfoContext(ctx, "[", user, "] inbound connection to ", metadata.Destination)
-@@ -182,14 +184,11 @@ func (h *MultiInbound) newConnection(ctx context.Context, conn net.Conn, metadat
+@@ -196,14 +191,11 @@ func (h *MultiInbound) newConnection(ctx context.Context, conn net.Conn, metadat
  }
  
  func (h *MultiInbound) newPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext) error {
@@ -381,7 +399,7 @@ index 706243e..1452819 100644
 -		return os.ErrInvalid
 +		return E.New("missing authenticated user")
  	}
--	user := h.users[userIndex].Name
+-	user := h.userName(userIndex)
 -	if user == "" {
 -		user = F.ToString(userIndex)
 -	} else {
@@ -427,10 +445,10 @@ index 6a067c5..fba1fc6 100644
  	render.JSON(writer, request, render.M{
  		"server":     "sing-box " + C.Version,
 diff --git a/service/ssmapi/server.go b/service/ssmapi/server.go
-index 157ea15..75daf44 100644
+index 381b4d6..b5511b3 100644
 --- a/service/ssmapi/server.go
 +++ b/service/ssmapi/server.go
-@@ -74,9 +74,9 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
+@@ -70,9 +70,9 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
  		if !loaded {
  			return nil, E.New("parse SSM server[", i, "]: inbound ", entry.Value, " not found")
  		}

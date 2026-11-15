@@ -21,9 +21,9 @@ been published here. Patch application and managed-user tests fail closed: an
 incompatible upstream release is never published without the patch.
 
 Patched versions are intentionally distinct from official versions. For
-example, upstream `v1.14.0-rc.2` with patch set 2 is published as
-`v1.14.0-rc.2.theatropolis.2`; upstream stable `v1.14.0` is published as
-`v1.14.0-theatropolis.2`.
+example, an upstream RC with patch set 3 is published with a
+`.theatropolis.3` suffix; upstream stable `v1.14.4` is published as
+`v1.14.4-theatropolis.3`. The current patch base and CI target are `v1.14.4`.
 
 ## Verification
 
@@ -66,7 +66,7 @@ in `build-manifest.json`. Binary metadata includes
 
 The existing SSM endpoints remain available. Managed AnyTLS and Hysteria2
 inbounds may be listed in the SSM API service's `servers` map and use the same
-user and traffic endpoints. Patch set 2 additionally provides
+user and traffic endpoints. The patch set additionally provides
 `PUT /server/v1/users` to replace an inbound's complete desired user set. The
 release test sends real traffic through AnyTLS and Hysteria2, verifies that
 `GET /server/v1/stats?clear=true` returns nonzero per-user counters, and then
