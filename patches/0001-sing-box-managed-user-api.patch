@@ -69,7 +69,7 @@ index 1ef9f37..b2e68cc 100644
  
  If set, when the server is about to stop, traffic and user state will be saved to the specified JSON file
 diff --git a/protocol/anytls/inbound.go b/protocol/anytls/inbound.go
-index 54c53d1..6c334e1 100644
+index 5862bd2..df7aeca 100644
 --- a/protocol/anytls/inbound.go
 +++ b/protocol/anytls/inbound.go
 @@ -28,6 +28,8 @@ func RegisterInbound(registry *inbound.Registry) {
@@ -131,8 +131,8 @@ index 54c53d1..6c334e1 100644
  func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
  	if h.tlsConfig != nil {
  		tlsConn, err := tls.ServerHandshake(ctx, conn, h.tlsConfig)
-@@ -132,5 +163,8 @@ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, sou
- 	} else {
+@@ -133,5 +164,8 @@ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, sou
+ 		metadata.User = adapter.ContextFrom(ctx).User
  		h.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
  	}
 +	if h.tracker != nil {
@@ -264,67 +264,47 @@ index 8fd7332..4457d9f 100644
  }
  
 diff --git a/protocol/shadowsocks/inbound_multi.go b/protocol/shadowsocks/inbound_multi.go
-index 8742e41..7e1ebd7 100644
+index 858c503..8560bc9 100644
 --- a/protocol/shadowsocks/inbound_multi.go
 +++ b/protocol/shadowsocks/inbound_multi.go
-@@ -3,7 +3,6 @@ package shadowsocks
- import (
+@@ -4,6 +4,7 @@ import (
  	"context"
  	"net"
--	"os"
- 	"sync"
+ 	"os"
++	"sync"
  	"time"
  
-@@ -22,7 +21,6 @@ import (
- 	"github.com/sagernet/sing/common/auth"
- 	"github.com/sagernet/sing/common/buf"
- 	E "github.com/sagernet/sing/common/exceptions"
--	F "github.com/sagernet/sing/common/format"
- 	"github.com/sagernet/sing/common/logger"
- 	M "github.com/sagernet/sing/common/metadata"
- 	N "github.com/sagernet/sing/common/network"
-@@ -40,7 +38,7 @@ type MultiInbound struct {
- 	router      adapter.ConnectionRouterEx
- 	logger      logger.ContextLogger
- 	listener    *listener.Listener
--	service     shadowsocks.MultiService[int]
-+	service     shadowsocks.MultiService[string]
- 	usersAccess sync.RWMutex
- 	users       []option.ShadowsocksUser
- 	tracker     adapter.SSMTracker
-@@ -64,9 +62,9 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
- 	} else {
- 		udpTimeout = C.UDPTimeout
+ 	"github.com/sagernet/sing-box/adapter"
+@@ -35,12 +36,14 @@ var (
+ 
+ type MultiInbound struct {
+ 	inbound.Adapter
+-	ctx      context.Context
+-	router   adapter.ConnectionRouterEx
+-	logger   logger.ContextLogger
+-	listener *listener.Listener
+-	service  shadowsocks.MultiService[multiUser]
+-	tracker  adapter.SSMTracker
++	ctx         context.Context
++	router      adapter.ConnectionRouterEx
++	logger      logger.ContextLogger
++	listener    *listener.Listener
++	service     shadowsocks.MultiService[multiUser]
++	usersAccess sync.RWMutex
++	users       []option.ShadowsocksUser
++	tracker     adapter.SSMTracker
+ }
+ 
+ type multiUser struct {
+@@ -98,6 +101,7 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
+ 		}
  	}
--	var service shadowsocks.MultiService[int]
-+	var service shadowsocks.MultiService[string]
- 	if common.Contains(shadowaead_2022.List, options.Method) {
--		service, err = shadowaead_2022.NewMultiServiceWithPassword[int](
-+		service, err = shadowaead_2022.NewMultiServiceWithPassword[string](
- 			options.Method,
- 			options.Password,
- 			int64(udpTimeout.Seconds()),
-@@ -74,7 +72,7 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
- 			ntp.TimeFuncFromContext(ctx),
- 		)
- 	} else if common.Contains(shadowaead.List, options.Method) {
--		service, err = shadowaead.NewMultiService[int](
-+		service, err = shadowaead.NewMultiService[string](
- 			options.Method,
- 			int64(udpTimeout.Seconds()),
- 			adapter.NewLegacyUpstreamHandler(adapter.InboundContext{}, inbound.newConnection, inbound.newPacketConnection, inbound),
-@@ -86,8 +84,8 @@ func newMultiInbound(ctx context.Context, router adapter.Router, logger log.Cont
- 		return nil, err
- 	}
- 	if len(options.Users) > 0 {
--		err = service.UpdateUsersWithPasswords(common.MapIndexed(options.Users, func(index int, user option.ShadowsocksUser) int {
--			return index
-+		err = service.UpdateUsersWithPasswords(common.Map(options.Users, func(user option.ShadowsocksUser) string {
-+			return user.Name
- 		}), common.Map(options.Users, func(user option.ShadowsocksUser) string {
- 			return user.Password
- 		}))
-@@ -125,32 +123,32 @@ func (h *MultiInbound) SetTracker(tracker adapter.SSMTracker) {
+ 	inbound.service = service
++	inbound.users = options.Users
+ 	inbound.listener = listener.New(listener.Options{
+ 		Context:                  ctx,
+ 		Logger:                   logger,
+@@ -126,10 +130,35 @@ func (h *MultiInbound) SetTracker(tracker adapter.SSMTracker) {
  	h.tracker = tracker
  }
  
@@ -339,74 +319,28 @@ index 8742e41..7e1ebd7 100644
 +}
 +
  func (h *MultiInbound) UpdateUsers(users []string, uPSKs []string) error {
- 	h.usersAccess.Lock()
- 	defer h.usersAccess.Unlock()
--	err := h.service.UpdateUsersWithPasswords(common.MapIndexed(users, func(index int, user string) int {
--		return index
--	}), uPSKs)
-+	err := h.service.UpdateUsersWithPasswords(users, uPSKs)
- 	if err != nil {
- 		return err
- 	}
--	h.users = common.Map(users, func(user string) option.ShadowsocksUser {
+-	return h.service.UpdateUsersWithPasswords(common.MapIndexed(users, func(index int, user string) multiUser {
++	if len(users) != len(uPSKs) {
++		return E.New("user and password count mismatch")
++	}
++	h.usersAccess.Lock()
++	defer h.usersAccess.Unlock()
++	err := h.service.UpdateUsersWithPasswords(common.MapIndexed(users, func(index int, user string) multiUser {
+ 		return multiUser{index: index, name: user}
+ 	}), uPSKs)
++	if err != nil {
++		return err
++	}
 +	h.users = common.MapIndexed(users, func(index int, user string) option.ShadowsocksUser {
- 		return option.ShadowsocksUser{
--			Name: user,
++		return option.ShadowsocksUser{
 +			Name:     user,
 +			Password: uPSKs[index],
- 		}
- 	})
- 	return nil
++		}
++	})
++	return nil
  }
  
--func (h *MultiInbound) userName(userIndex int) string {
--	h.usersAccess.RLock()
--	defer h.usersAccess.RUnlock()
--	if userIndex >= len(h.users) {
--		return ""
--	}
--	return h.users[userIndex].Name
--}
--
  //nolint:staticcheck
- func (h *MultiInbound) NewConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
- 	err := h.service.NewConnection(ctx, conn, adapter.UpstreamMetadata(metadata))
-@@ -173,14 +171,11 @@ func (h *MultiInbound) NewPacket(buffer *buf.Buffer, source M.Socksaddr) {
- }
- 
- func (h *MultiInbound) newConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext) error {
--	userIndex, loaded := auth.UserFromContext[int](ctx)
-+	user, loaded := auth.UserFromContext[string](ctx)
- 	if !loaded {
--		return os.ErrInvalid
-+		return E.New("missing authenticated user")
- 	}
--	user := h.userName(userIndex)
--	if user == "" {
--		user = F.ToString(userIndex)
--	} else {
-+	if user != "" {
- 		metadata.User = user
- 	}
- 	h.logger.InfoContext(ctx, "[", user, "] inbound connection to ", metadata.Destination)
-@@ -196,14 +191,11 @@ func (h *MultiInbound) newConnection(ctx context.Context, conn net.Conn, metadat
- }
- 
- func (h *MultiInbound) newPacketConnection(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext) error {
--	userIndex, loaded := auth.UserFromContext[int](ctx)
-+	user, loaded := auth.UserFromContext[string](ctx)
- 	if !loaded {
--		return os.ErrInvalid
-+		return E.New("missing authenticated user")
- 	}
--	user := h.userName(userIndex)
--	if user == "" {
--		user = F.ToString(userIndex)
--	} else {
-+	if user != "" {
- 		metadata.User = user
- 	}
- 	ctx = log.ContextWithNewID(ctx)
 diff --git a/service/ssmapi/api.go b/service/ssmapi/api.go
 index 6a067c5..fba1fc6 100644
 --- a/service/ssmapi/api.go
@@ -461,12 +395,12 @@ index 381b4d6..b5511b3 100644
  		traffic := NewTrafficManager()
  		managedServer.SetTracker(traffic)
 diff --git a/service/ssmapi/user.go b/service/ssmapi/user.go
-index 26bc621..a1ec939 100644
+index df27cc6..3a47920 100644
 --- a/service/ssmapi/user.go
 +++ b/service/ssmapi/user.go
-@@ -10,13 +10,21 @@ import (
- type UserManager struct {
+@@ -13,13 +13,26 @@ type UserManager struct {
  	access         sync.Mutex
+ 	userNames      []string
  	usersMap       map[string]string
 -	server         adapter.ManagedSSMServer
 +	server         adapter.ManagedUserServer
@@ -476,26 +410,32 @@ index 26bc621..a1ec939 100644
 -func NewUserManager(inbound adapter.ManagedSSMServer, trafficManager *TrafficManager) *UserManager {
 +func NewUserManager(inbound adapter.ManagedUserServer, trafficManager *TrafficManager) *UserManager {
 +	users, passwords := inbound.ListUsers()
++	userNames := make([]string, 0, len(users))
 +	usersMap := make(map[string]string, len(users))
 +	for index, user := range users {
 +		if index < len(passwords) {
++			if _, loaded := usersMap[user]; !loaded {
++				userNames = append(userNames, user)
++			}
 +			usersMap[user] = passwords[index]
 +		}
 +	}
-+	trafficManager.UpdateUsers(users)
++	trafficManager.UpdateUsers(userNames)
  	return &UserManager{
 -		usersMap:       make(map[string]string),
++		userNames:      userNames,
 +		usersMap:       usersMap,
  		server:         inbound,
  		trafficManager: trafficManager,
  	}
-@@ -63,6 +71,28 @@ func (m *UserManager) Add(username string, password string) error {
+@@ -61,6 +74,33 @@ func (m *UserManager) Add(username string, password string) error {
  	return m.postUpdate(true)
  }
  
 +func (m *UserManager) Replace(users []*UserObject) error {
 +	m.access.Lock()
 +	defer m.access.Unlock()
++	nextUserNames := make([]string, 0, len(users))
 +	nextUsers := make(map[string]string, len(users))
 +	for _, user := range users {
 +		if user == nil || user.UserName == "" || user.Password == "" {
@@ -504,11 +444,15 @@ index 26bc621..a1ec939 100644
 +		if _, loaded := nextUsers[user.UserName]; loaded {
 +			return E.New("duplicate user ", user.UserName)
 +		}
++		nextUserNames = append(nextUserNames, user.UserName)
 +		nextUsers[user.UserName] = user.Password
 +	}
++	previousUserNames := m.userNames
 +	previousUsers := m.usersMap
++	m.userNames = nextUserNames
 +	m.usersMap = nextUsers
 +	if err := m.postUpdate(true); err != nil {
++		m.userNames = previousUserNames
 +		m.usersMap = previousUsers
 +		return err
 +	}

@@ -21,9 +21,9 @@ been published here. Patch application and managed-user tests fail closed: an
 incompatible upstream release is never published without the patch.
 
 Patched versions are intentionally distinct from official versions. For
-example, an upstream RC with patch set 3 is published with a
-`.theatropolis.3` suffix; upstream stable `v1.14.4` is published as
-`v1.14.4-theatropolis.3`. The current patch base and CI target are `v1.14.4`.
+example, an upstream RC with patch set 4 is published with a
+`.theatropolis.4` suffix; upstream stable `v1.14.12` is published as
+`v1.14.12-theatropolis.4`. The current patch base and CI target are `v1.14.12`.
 
 ## Verification
 
