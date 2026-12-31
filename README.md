@@ -1,6 +1,7 @@
 # sing-box builds with V2Ray API
 
-This repository publishes reproducible Linux `amd64` and `arm64` builds of
+This repository publishes reproducible Linux (`amd64`, `arm64`) and Windows
+(`amd64`) builds of
 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) with V2Ray API support
 and a small, auditable managed-user patch set for Theatropolis.
 
@@ -21,9 +22,9 @@ been published here. Patch application and managed-user tests fail closed: an
 incompatible upstream release is never published without the patch.
 
 Patched versions are intentionally distinct from official versions. For
-example, an upstream RC with patch set 4 is published with a
-`.theatropolis.4` suffix; upstream stable `v1.14.12` is published as
-`v1.14.12-theatropolis.4`. The current patch base and CI target are `v1.14.12`.
+example, an upstream RC with patch set 5 is published with a
+`.theatropolis.5` suffix; upstream stable `v1.14.12` is published as
+`v1.14.12-theatropolis.5`. The current patch base and CI target are `v1.14.12`.
 
 ## Verification
 

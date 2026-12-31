@@ -177,6 +177,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "dist/sing-box-${version}-linux-amd64.tar.gz" \
             "dist/sing-box-${version}-linux-arm64.tar.gz" \
+            "dist/sing-box-${version}-windows-amd64.zip" \
             "dist/sing-box-${version}-source.tar.gz" \
             dist/build-manifest.json \
             dist/checksums.txt \

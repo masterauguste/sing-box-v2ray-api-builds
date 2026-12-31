@@ -68,7 +68,8 @@ git init -q "$work_dir/cronet-go"
 git -C "$work_dir/cronet-go" remote add origin https://github.com/sagernet/cronet-go.git
 git -C "$work_dir/cronet-go" sparse-checkout set --no-cone \
   /lib/linux_amd64/libcronet.so \
-  /lib/linux_arm64/libcronet.so
+  /lib/linux_arm64/libcronet.so \
+  /lib/windows_amd64/libcronet.dll
 git -C "$work_dir/cronet-go" fetch -q --depth=1 --filter=blob:none origin "$cronet_commit"
 git -C "$work_dir/cronet-go" checkout -q FETCH_HEAD
 if [[ "$(git -C "$work_dir/cronet-go" rev-parse HEAD)" != "$cronet_commit" ]]; then
@@ -124,6 +125,52 @@ for architecture in amd64 arm64; do
     gzip -n -9 >"$output_dir/$package.tar.gz"
 done
 
+windows_package="sing-box-${version}-windows-amd64"
+windows_staging="$work_dir/staging-windows-amd64/$windows_package"
+mkdir -p "$windows_staging"
+(
+  cd "$source_dir"
+  GOTOOLCHAIN=local \
+  CGO_ENABLED=0 \
+  GOOS=windows \
+  GOARCH=amd64 \
+    go build \
+    -mod=vendor \
+    -trimpath \
+    -tags "$build_tags" \
+    -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=$version' $shared_ldflags -s -w -buildid=" \
+    -o "$windows_staging/sing-box.exe" \
+    ./cmd/sing-box
+)
+cp "$work_dir/cronet-go/lib/windows_amd64/libcronet.dll" "$windows_staging/libcronet.dll"
+cp "$source_dir/LICENSE" "$windows_staging/LICENSE"
+chmod 0755 "$windows_staging/sing-box.exe"
+chmod 0644 "$windows_staging/libcronet.dll" "$windows_staging/LICENSE"
+
+go version -m "$windows_staging/sing-box.exe" | grep -F "with_v2ray_api" >/dev/null
+go version -m "$windows_staging/sing-box.exe" | grep -F "with_theatropolis_managed_users" >/dev/null
+
+python3 - "$work_dir/staging-windows-amd64" "$windows_package" "$output_dir/$windows_package.zip" "$source_date_epoch" <<'PY'
+import os
+import sys
+import time
+import zipfile
+
+root_dir, pkg_name, out_zip, epoch_str = sys.argv[1:5]
+gm = time.gmtime(int(epoch_str))
+zip_dt = (max(gm.tm_year, 1980), gm.tm_mon, gm.tm_mday, gm.tm_hour, gm.tm_min, gm.tm_sec)
+pkg_dir = os.path.join(root_dir, pkg_name)
+
+with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    for name in sorted(os.listdir(pkg_dir)):
+        full_path = os.path.join(pkg_dir, name)
+        info = zipfile.ZipInfo(filename=f"{pkg_name}/{name}", date_time=zip_dt)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = (0o755 if name.endswith(".exe") else 0o644) << 16
+        with open(full_path, "rb") as fh:
+            zf.writestr(info, fh.read())
+PY
+
 source_staging="$work_dir/source/sing-box-${version}-source"
 mkdir -p "$source_staging"
 git -C "$source_dir" archive --format=tar "$upstream_commit" |
@@ -160,8 +207,10 @@ jq -n \
   --arg dependency_patch_sha256 "$dependency_patch_sha256" \
   --arg amd64_binary_sha256 "$(sha256sum "$work_dir/staging-amd64/sing-box-${version}-linux-amd64/sing-box" | awk '{print $1}')" \
   --arg arm64_binary_sha256 "$(sha256sum "$work_dir/staging-arm64/sing-box-${version}-linux-arm64/sing-box" | awk '{print $1}')" \
+  --arg windows_amd64_binary_sha256 "$(sha256sum "$windows_staging/sing-box.exe" | awk '{print $1}')" \
   --arg amd64_cronet_sha256 "$(sha256sum "$work_dir/cronet-go/lib/linux_amd64/libcronet.so" | awk '{print $1}')" \
   --arg arm64_cronet_sha256 "$(sha256sum "$work_dir/cronet-go/lib/linux_arm64/libcronet.so" | awk '{print $1}')" \
+  --arg windows_amd64_cronet_sha256 "$(sha256sum "$work_dir/cronet-go/lib/windows_amd64/libcronet.dll" | awk '{print $1}')" \
   '{
     schema_version: 2,
     upstream: {repository: $upstream_repository, tag: $upstream_tag, commit: $upstream_commit},
@@ -174,9 +223,9 @@ jq -n \
       ],
       capabilities: ["managed-users-v1", "anytls-live-users", "hysteria2-live-users", "session-revocation-v1", "traffic-reset-v1"]
     },
-    cronet: {repository: $cronet_repository, commit: $cronet_commit, sha256: {amd64: $amd64_cronet_sha256, arm64: $arm64_cronet_sha256}},
-    build: {go_version: $go_version, tags: ($build_tags | split(",")), cgo_enabled: false, goos: "linux", architectures: ["amd64", "arm64"]},
-    binary_sha256: {amd64: $amd64_binary_sha256, arm64: $arm64_binary_sha256}
+    cronet: {repository: $cronet_repository, commit: $cronet_commit, sha256: {amd64: $amd64_cronet_sha256, arm64: $arm64_cronet_sha256, windows_amd64: $windows_amd64_cronet_sha256}},
+    build: {go_version: $go_version, tags: ($build_tags | split(",")), cgo_enabled: false, goos: "linux", architectures: ["amd64", "arm64"], platforms: ["linux/amd64", "linux/arm64", "windows/amd64"]},
+    binary_sha256: {amd64: $amd64_binary_sha256, arm64: $arm64_binary_sha256, windows_amd64: $windows_amd64_binary_sha256}
   }' >"$output_dir/build-manifest.json"
 
 (
@@ -184,6 +233,7 @@ jq -n \
   sha256sum \
     "sing-box-${version}-linux-amd64.tar.gz" \
     "sing-box-${version}-linux-arm64.tar.gz" \
+    "sing-box-${version}-windows-amd64.zip" \
     "sing-box-${version}-source.tar.gz" \
     build-manifest.json >checksums.txt
 )
